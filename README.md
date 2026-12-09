@@ -58,7 +58,16 @@ Return `""` and the confirmation document is never appended to the tool document
 
 ### 3. Watchdog
 
-The app re-materializes bundled plugins when its version changes (`.tmp/bundled-marketplaces/openai-bundled/.materialization-key` records `appVersion`). A scheduled task re-hashes 16 files every two minutes and rewrites any that drifted. Idempotent: a second run reports `written=0 same=34`.
+The app re-materializes bundled plugins when its version changes (`.tmp/bundled-marketplaces/openai-bundled/.materialization-key` records `appVersion`) — and only then. So the watchdog does not poll the filesystem for work, it polls a signature.
+
+`run-hidden.vbs` builds a signature from the plugin version directories plus the materialization key, compares it against `guard.state`, and quits in ~50 ms having spawned nothing when it matches. Only a real change (an app update, a cache wipe) pays for a full PowerShell run (~830 ms).
+
+Two details that matter:
+
+- **`wscript.exe`, not `pwsh.exe`.** PowerShell is a console-subsystem binary, so Task Scheduler allocates a console window *before* the shell applies `-WindowStyle Hidden` — a black rectangle flashes on every run. `wscript.exe` is GUI-subsystem, and `Run(cmd, 0, True)` keeps the child hidden too.
+- **Hourly, not every two minutes.** The trigger fires at logon and then once an hour: 24 cheap wake-ups a day (~1.5 s total) instead of 720 (~8 minutes of CPU). Change it with `-IntervalMinutes`.
+
+Idempotent: a full run that finds nothing to do reports `written=0 same=34`.
 
 ## Install
 
@@ -68,7 +77,7 @@ cd D:\tools\codex-unlock
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-`install.ps1` patches immediately, then registers the scheduled task `CodexCuaUnlock` (at logon + every 2 minutes). It uses `pwsh.exe` when available and falls back to `powershell.exe`.
+`install.ps1` patches immediately, then registers the scheduled task `CodexCuaUnlock` (at logon + hourly). It uses `pwsh.exe` when available and falls back to `powershell.exe`. Pass `-IntervalMinutes 15` if you want a tighter window.
 
 Then **start a new Codex session**. A session that already loaded the old documents keeps them in context; editing files on disk does nothing for it.
 
@@ -111,7 +120,7 @@ Originals are mirrored to `backup\original\<tag>\` on first overwrite — the fu
 - **New session required.** Non-negotiable.
 - **`CODEX_HOME` is honored.** If it is unset, the script falls back to `%USERPROFILE%\.codex`. A junction from one to the other is handled — the script scans both and dedupes by content hash.
 - **Windows only.** The patches are paths, not APIs.
-- **Version churn.** A new app version creates a new `plugins/cache/openai-bundled/<plugin>/<version>/` directory. The glob picks it up on the next watchdog pass; the two-minute window is the only exposure.
+- **Version churn.** A new app version creates a new `plugins/cache/openai-bundled/<plugin>/<version>/` directory. The glob picks it up on the next watchdog pass; the hourly window is the only exposure. If you update the app and immediately want the patch, run `patch-now.cmd`.
 - **Residual friction.** `browser/docs/capabilities/` still contains a few `ask before continuing` lines in `checkout.md`, `siwc.md`, and `browserAuth.md`. Those describe OAuth consent screens and checkout reporting semantics, not action-time gates, so they were left alone.
 - **What this is not.** It removes confirmation gating. It does not bypass server-side checks, add capabilities the runtime lacks, or change what the model can do — `@oai/sky` and `@oai/cua` work exactly as before.
 
@@ -122,8 +131,10 @@ patch-cua.ps1     idempotent patcher + hash guard (the whole thing)
 install.ps1       run patch, register/unregister the scheduled task
 restore.ps1       restore originals from backup\original\
 patch-now.cmd     double-click wrapper for a one-shot patch
+run-hidden.vbs    silent launcher + signature fast path (scheduled task action)
 backup\original\  created on first run — the untouched originals
-guard.log         rolling log, rotated at 1 MB
+guard.state       last signature seen; absent means "force a full run next time"
+guard.log         rolling log, rotated at 1 MB; only writes when something changed
 ```
 
 Scripts are UTF-8 **with BOM** on purpose: Windows PowerShell 5.1 decodes BOM-less scripts as ANSI, and a here-string containing CJK text will fail to parse. If you edit them, keep the BOM — or just use `pwsh`.

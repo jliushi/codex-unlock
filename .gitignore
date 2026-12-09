@@ -9,3 +9,4 @@ guard.log.old
 Thumbs.db
 desktop.ini
 *.swp
+guard.state

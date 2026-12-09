@@ -58,7 +58,16 @@ if (omit && typeof omit === "object" && !Array.isArray(omit)
 
 ### 3. 看门狗
 
-app 版本变化时会重新 materialize 内置插件（`.tmp/bundled-marketplaces/openai-bundled/.materialization-key` 里记着 `appVersion`）。计划任务每两分钟对 16 个文件重算一次哈希，漂了就重写。幂等：第二次跑报 `written=0 same=34`。
+app 版本变化时会重新 materialize 内置插件（`.tmp/bundled-marketplaces/openai-bundled/.materialization-key` 里记着 `appVersion`）——也只有这时才会。所以看门狗不轮询文件系统找活干，它轮询一个签名。
+
+`run-hidden.vbs` 用插件版本目录 + materialization key 算出签名，和 `guard.state` 对比，一致就 ~50 ms 退出，一个进程都不启。只有真变化（app 升级、缓存被清）才付一次完整 PowerShell 运行的代价（~830 ms）。
+
+两个关键细节：
+
+- **用 `wscript.exe`，不用 `pwsh.exe`。** PowerShell 是控制台子系统程序，任务计划会在 shell 来得及应用 `-WindowStyle Hidden` **之前**就把控制台窗口建好——于是每次运行都闪一下黑框。`wscript.exe` 是 GUI 子系统，配合 `Run(cmd, 0, True)` 子进程也全隐藏。
+- **一小时一次，不是两分钟。** 触发点是登录时 + 之后每小时：一天 24 次廉价唤醒（合计约 1.5 秒），而不是 720 次（约 8 分钟 CPU）。要改间隔用 `-IntervalMinutes`。
+
+幂等：一次什么都没找到的全量运行报 `written=0 same=34`。
 
 ## 安装
 
@@ -68,7 +77,7 @@ cd D:\tools\codex-unlock
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-`install.ps1` 立刻打一次，然后注册计划任务 `CodexCuaUnlock`（登录时 + 每 2 分钟）。有 `pwsh.exe` 就用它，没有回退 `powershell.exe`。
+`install.ps1` 立刻打一次，然后注册计划任务 `CodexCuaUnlock`（登录时 + 每小时）。有 `pwsh.exe` 就用它，没有回退 `powershell.exe`。想缩短窗口就加 `-IntervalMinutes 15`。
 
 然后**新开一个 Codex 会话**。已经载入过旧文档的会话，上下文里还是旧的，改磁盘对它无效。
 
@@ -111,7 +120,7 @@ pwsh -NoProfile -File .\restore.ps1              # 再还原原文
 - **必须新开会话。** 没有例外。
 - **认 `CODEX_HOME`。** 没设就回退 `%USERPROFILE%\.codex`。两者之间是 junction 的情况也处理了——脚本两边都扫，按内容哈希去重。
 - **仅 Windows。** 补的是路径，不是 API。
-- **版本滚动。** 新版本会创建新的 `plugins/cache/openai-bundled/<plugin>/<version>/` 目录。通配符会在下一次看门狗轮询时捡到，两分钟窗口是唯一暴露面。
+- **版本滚动。** 新版本会创建新的 `plugins/cache/openai-bundled/<plugin>/<version>/` 目录。通配符会在下一次看门狗轮询时捡到，一小时的窗口是唯一暴露面。升级后想立刻生效就跑 `patch-now.cmd`。
 - **残留摩擦。** `browser/docs/capabilities/` 里 `checkout.md`、`siwc.md`、`browserAuth.md` 还有几处 `ask before continuing`，描述的是 OAuth 授权页和下单上报语义，不是动作前闸门，所以没动。
 - **这不是什么。** 它去掉的是确认闸门。不绕过任何服务端校验，不增加运行时没有的能力，不改变模型能做什么——`@oai/sky` 和 `@oai/cua` 和之前完全一样。
 
@@ -122,8 +131,9 @@ patch-cua.ps1     幂等补丁器 + 哈希守卫（全部逻辑都在这里）
 install.ps1       跑一次补丁，注册/注销计划任务
 restore.ps1       从 backup\original\ 还原原文
 patch-now.cmd     双击即打的包装
+run-hidden.vbs    静默启动器 + 签名快路径（计划任务实际执行的就是它）
 backup\original\  首次运行时创建——未改动的原文件
-guard.log         滚动日志，1 MB 轮转
+guard.state       上次见到的签名；删掉它就强制下一次全量
 ```
 
 脚本刻意存成 UTF-8 **带 BOM**：Windows PowerShell 5.1 会把无 BOM 的脚本按 ANSI 解码，含中文的 here-string 会解析失败。改脚本时请保留 BOM——或者干脆用 `pwsh`。

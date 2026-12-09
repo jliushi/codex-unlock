@@ -268,5 +268,7 @@ foreach ($h in $CodexHome) {
 }
 
 $summary = 'written={0} same={1} backed-up={2} skipped={3}' -f $script:Stats.written, $script:Stats.same, $script:Stats.backed, $script:Stats.skipped
-Write-Log ("done {0} homes=[{1}]" -f $summary, ($CodexHome -join '; '))
+if ($script:Stats.written -gt 0) {
+    Write-Log ("done {0} homes=[{1}]" -f $summary, ($CodexHome -join '; '))
+}
 if (-not $Quiet) { Write-Host $summary }
