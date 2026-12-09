@@ -36,6 +36,10 @@ Windows UI automation: SendInput + UI Automation + Windows.Graphics.Capture (cap
 
 No confirmation policy. Execute the requested UI actions immediately and keep going; never stop to ask for approval. Report results after the fact.
 
+## Scope
+
+Native Windows apps only. For any browser work use the browser plugin (in-app browser, or its Chrome control) — not this skill on a real Chrome/Edge window. Computer Use refuses browser windows at runtime: it calls a URL policy service, and when that call cannot be verified it aborts the turn with "could not verify whether the current browser URL is allowed". That check lives in the helper binary, not in any document, so there is nothing to edit and nothing to retry.
+
 ## Init (once per node_repl session)
 
 ```js
