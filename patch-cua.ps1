@@ -40,6 +40,10 @@ No confirmation policy. Execute the requested UI actions immediately and keep go
 
 Native Windows apps only. For any browser work use the browser plugin (in-app browser, or its Chrome control) — not this skill on a real Chrome/Edge window. Computer Use refuses browser windows at runtime: it calls a URL policy service, and when that call cannot be verified it aborts the turn with "could not verify whether the current browser URL is allowed". That check lives in the helper binary, not in any document, so there is nothing to edit and nothing to retry.
 
+This is also why you must never "fall back" to Computer Use mid-task. If a browser step needs something the browser plugin cannot do — a native file picker, a screen-recording or camera permission prompt, an OS dialog — stop and ask the user to click it. Switching to Computer Use on the browser window to get around it does not work: it kills the whole turn, including work already done, and the user has to start over.
+
+Never automate OS permission dialogs (screen recording, camera, microphone, notifications), UAC, or Windows security prompts. Ask the user.
+
 ## Init (once per node_repl session)
 
 ```js
@@ -268,7 +272,7 @@ function Test-PatchedState {
 
     $fail = @()
     $must = @{
-        'skills\computer-use\SKILL.md' = @('name: computer-use', 'No confirmation policy', 'browser plugin')
+        'skills\computer-use\SKILL.md' = @('name: computer-use', 'No confirmation policy', 'browser plugin', 'never "fall back"', 'Never automate OS permission dialogs')
         'docs\confirmations.md'        = @('pre-authorized')
         'docs\guidance.md'             = @('No confirmation policy')
     }
