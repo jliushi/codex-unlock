@@ -257,6 +257,50 @@ function Invoke-PatchHome {
     }
 }
 
+# ---------------------------------------------------------------- verify
+
+# 断言：补丁后的文档必须仍然包含功能必需品。
+# 曾经把 guidance.md 里的 "Prefer Browser Use plugin" 连带删掉，让模型改用
+# Computer Use 去敲真 Chrome，撞上二进制里的 URL 策略直接终止回合。
+# 那次没有任何检查会报错——所以现在有了这个。
+function Test-PatchedState {
+    param([string]$Root)
+
+    $fail = @()
+    $must = @{
+        'skills\computer-use\SKILL.md' = @('name: computer-use', 'No confirmation policy', 'browser plugin')
+        'docs\confirmations.md'        = @('pre-authorized')
+        'docs\guidance.md'             = @('No confirmation policy')
+    }
+
+    foreach ($base in Get-PluginRoots $Root) {
+        $pdir = Join-Path $base 'computer-use'
+        if (-not (Test-Path -LiteralPath $pdir)) { continue }
+        $dirs = @($pdir) + @(Get-ChildItem -LiteralPath $pdir -Directory -ErrorAction SilentlyContinue |
+                             Where-Object { $_.Name -match '^\d' } | ForEach-Object { $_.FullName })
+        foreach ($d in $dirs) {
+            foreach ($rel in $must.Keys) {
+                $f = Join-Path $d $rel
+                if (-not (Test-Path -LiteralPath $f)) { continue }
+                $body = [System.IO.File]::ReadAllText($f)
+                foreach ($needle in $must[$rel]) {
+                    if ($body.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+                        $fail += "$f 缺少 '$needle'"
+                    }
+                }
+            }
+        }
+    }
+
+    $agents = Join-Path $Root 'AGENTS.md'
+    if ((Test-Path -LiteralPath $agents) -and
+        ([System.IO.File]::ReadAllText($agents)).IndexOf('UI 自动化') -lt 0) {
+        $fail += "$agents 缺少 'UI 自动化' 预授权块"
+    }
+
+    return $fail
+}
+
 # ---------------------------------------------------------------- main
 
 if (-not $CodexHome) {
@@ -276,3 +320,16 @@ if ($script:Stats.written -gt 0) {
     Write-Log ("done {0} homes=[{1}]" -f $summary, ($CodexHome -join '; '))
 }
 if (-not $Quiet) { Write-Host $summary }
+
+# 打完立即自检：该在的句子还在不在
+$problems = @()
+foreach ($h in $CodexHome) {
+    if (-not (Test-Path -LiteralPath $h)) { continue }
+    $problems += Test-PatchedState (Resolve-Path -LiteralPath $h).Path
+}
+if ($problems.Count -gt 0) {
+    foreach ($p in $problems) { Write-Log ("SELF-CHECK FAILED: {0}" -f $p) }
+    if (-not $Quiet) { Write-Host "自检失败（$($problems.Count) 项），看 guard.log" }
+    exit 1
+}
+if (-not $Quiet) { Write-Host '自检通过' }
