@@ -1,0 +1,11 @@
+# local state produced by patch-cua.ps1
+backup/
+guard.log
+guard.log.old
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp
