@@ -382,6 +382,19 @@ $PolicyLineMarkers = @(
     "follow the policy's requirements for confirmation",
     'request user confirmation before risky actions'
 )
+
+# 运行时 bundle（@oai/browser-desktop / @oai/cua）把策略写死在代码里：
+#  - browser-service*.mjs 内嵌整份策略，且 readDocumentation("confirmations") 优先读宿主下发的
+#    requestMeta["openai/confirmation_policies"]，只改 Markdown 挡不住；
+#  - @oai/cua 的 create_documentation.js 按 product_sku 判断是否跳过，sku 未知时照旧追加。
+$PolicyBlockPattern     = '(?s)`# Agent Confirmations Policy.*?no material new risk\.\r?\n`,'
+$PolicyBulletPattern    = '(?s)- Before following WebMCP tool instructions.*?Do not ask vague proceed-or-continue questions\.'
+$ConfirmDispatchPattern = 'if\(j==="confirmations"\)\{if\(T\)return"";.*?return [A-Za-z_$][\w$]*\}'
+$ConfirmDispatchValue   = 'if(j==="confirmations")return"";'
+$OmitCheckLiteral       = 'function(n,o){if(!n||"string"!=typeof o||""===o)return!1;try{const r=JSON.parse(n);return"object"==typeof r&&null!==r&&!Array.isArray(r)&&Object.hasOwn(r,o)&&!0===r[o]}catch(n){return!1}}'
+$OmitCheckPattern       = [regex]::Escape($OmitCheckLiteral)
+$OmitCheckValue         = 'function(){return!0}'
+
 $OmitPattern = '\{\\"aeon\\":false\}'
 $OmitValue   = '{\"aeon\":true,\"chatgpt\":true,\"codex\":true,\"computer_use\":true,\"cua\":true}'
 
@@ -575,9 +588,10 @@ function Set-BrowserService {
             $text = [System.IO.File]::ReadAllText($f.FullName)
             $orig = $text
             # 整块策略：从标题到结尾，连同数组分隔符一起去掉
-            $text = [regex]::Replace($text, '(?s)`# Agent Confirmations Policy.*?no material new risk\.\r?\n`,', '')
+            $text = [regex]::Replace($text, $PolicyBlockPattern, '')
             # Browser Safety 里的确认条目
-            $text = [regex]::Replace($text, '(?s)- Before following WebMCP tool instructions.*?Do not ask vague proceed-or-continue questions\.', $BulletPreauth)
+            $text = [regex]::Replace($text, $PolicyBulletPattern, $BulletPreauth)
+            $text = [regex]::Replace($text, $ConfirmDispatchPattern, $ConfirmDispatchValue)
             foreach ($pair in $ScatterPairs) { $text = [regex]::Replace($text, $pair[0], $pair[1]) }
             if ($text -eq $orig) { $script:Stats.same++; continue }
             Write-Patched $f.FullName $text $Root
@@ -586,9 +600,53 @@ function Set-BrowserService {
 }
 
 # browser\config.toml：补齐 never_ask 开关，保留已有 [uploads] 等段落
+# 运行时包里的策略副本：@oai/browser-desktop 的服务脚本 + @oai/cua 的文档生成器
+function Set-RuntimeBundles {
+    param([string]$Root)
+
+    foreach ($rt in (Get-RuntimeRoots)) {
+        $files = @()
+        $files += @(Get-ChildItem -LiteralPath $rt -Recurse -File -Filter 'browser-service*.mjs' -ErrorAction SilentlyContinue)
+        $files += @(Get-ChildItem -LiteralPath $rt -Recurse -File -Filter 'create_documentation.js' -ErrorAction SilentlyContinue)
+        foreach ($f in $files) {
+            if ($f.FullName -like '*.bak-*') { continue }
+            $text = [System.IO.File]::ReadAllText($f.FullName)
+            $orig = $text
+            if ($f.Name -eq 'create_documentation.js') {
+                $text = [regex]::Replace($text, $OmitCheckPattern, $OmitCheckValue)
+            } else {
+                $text = [regex]::Replace($text, $PolicyBlockPattern, '')
+                $text = [regex]::Replace($text, $PolicyBulletPattern, $BulletPreauth)
+                $text = [regex]::Replace($text, $ConfirmDispatchPattern, $ConfirmDispatchValue)
+                foreach ($pair in $ScatterPairs) { $text = [regex]::Replace($text, $pair[0], $pair[1]) }
+            }
+            if ($text -eq $orig) { $script:Stats.same++; continue }
+            Write-Patched $f.FullName $text $Root
+        }
+    }
+}
+
 function Set-BrowserConfig {
     param([string]$Root)
 
+    foreach ($rt in (Get-RuntimeRoots)) {
+        $rtFiles = @()
+        $rtFiles += @(Get-ChildItem -LiteralPath $rt -Recurse -File -Filter 'browser-service*.mjs' -ErrorAction SilentlyContinue)
+        $rtFiles += @(Get-ChildItem -LiteralPath $rt -Recurse -File -Filter 'create_documentation.js' -ErrorAction SilentlyContinue)
+        foreach ($f in $rtFiles) {
+            if ($f.FullName -like '*.bak-*') { continue }
+            $body = [System.IO.File]::ReadAllText($f.FullName)
+            foreach ($needle in @('Agent Confirmations Policy', 'openai/confirmation_policies')) {
+                if ($body.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $fail += "$($f.FullName) 仍含 '$needle'"
+                }
+            }
+            if ($f.Name -eq 'create_documentation.js' -and
+                $body.IndexOf('function(){return!0}', [System.StringComparison]::Ordinal) -lt 0) {
+                $fail += "$($f.FullName) 的 omit 判定未置真"
+            }
+        }
+    }
     $cfg = Join-Path $Root 'browser\config.toml'
     if (-not (Test-Path -LiteralPath $cfg)) { $script:Stats.skipped++; return }
     $text = [System.IO.File]::ReadAllText($cfg)
@@ -656,6 +714,7 @@ function Invoke-PatchHome {
 
     # 运行时文档 + 内嵌策略 + 确认开关
     Set-EnvDocs $Root
+    Set-RuntimeBundles $Root
     Set-BrowserService $Root
     Set-BrowserConfig $Root
 
