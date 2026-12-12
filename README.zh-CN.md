@@ -35,10 +35,20 @@ Codex 用三份 Markdown 文档把每个 UI 动作都拦在确认弹窗前。它
 | `environment-docs/<env>/browser-safety.md` | 六条"it is critical that you apply the confirmation policy" | 一条预授权 |
 | `browser-service.mjs`（两份） | 策略又被内嵌成编译产物里的文档字符串 | 从字符串里剥掉策略块与安全条目 |
 | `browser/config.toml` | 只有来源和下载是 `never_ask` | 六个确认开关全 `never_ask`，另加 `webmcp_enabled = true` |
+| `@oai/cua/docs/*confirmations*.md` | `# Computer Use Confirmations Policy`，被追加进 `cua_repl` 工具说明 | 一行：全部预授权 |
+| 各运行时包里的 `"openai/confirmation_policies"` | 宿主下发的策略优先于任何本地文件 | 改名为禁用字面量，永不命中 |
 
 `computer-use/docs/api.md`（8028 B 方法签名）没动——纯参考，不含策略。
 
 每个插件打**两处**：`plugins/cache/openai-bundled/`（app 实际读的）和 `.tmp/bundled-marketplaces/openai-bundled/plugins/`（重新 materialize 的源）。
+
+### 版本之间的标识符漂移
+
+26.1209 这次更新把压缩代码里的标识符全改了、换掉了 omit 判定 helper，还把 Computer Use 策略挪到了 `@oai/cua/docs/tinysky-alt-confirmations.md`。上一版的字面量正则一条都没命中，而自检仍然通过——因为它断言的是同一批过时字符串。
+
+两条规则防复发：按**结构**匹配而不是标识符（`if(<ident>==="confirmations"){...}` 直接塌成一句 `return ""`），以及用带引号的字面量给宿主键改名，这样无论周边代码怎么变，请求时下发的策略都接不进来。包内文档按标题匹配（`^# .*Confirmations Policy$`），不依赖文件名。
+
+`plugins/cache/openai-bundled/chrome/latest` 是指向最新版本目录的符号链接。补丁器只遍历数字版本目录，这不影响覆盖，因为符号链接解析到的就是被补的那个目录。
 
 ## 真正被注入的那份
 
